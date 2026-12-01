@@ -4429,10 +4429,18 @@ it("does not extend a session's idle timeout on rejected POST or GET requests", 
     await initResponse.text();
     expect(sessionId).toBeTruthy();
 
-    // Repeatedly send unauthenticated POST and GET requests faster than
-    // sessionIdleTimeout. Before the fix, each 401 refreshed lastActivityAt
-    // twice (on entry and on close) and kept the session alive indefinitely.
-    for (let i = 0; i < 6; i++) {
+    // Keep sending unauthenticated POST and GET requests well inside
+    // sessionIdleTimeout of each other, and require the reap to happen while
+    // they are still arriving - once they stop, the session idles out either
+    // way. Before the fix, each 401 refreshed lastActivityAt twice (on entry
+    // and on close), so this loop ran to its deadline.
+    const deadline = Date.now() + 3_000;
+
+    for (
+      let i = 0;
+      onClose.mock.calls.length === 0 && Date.now() < deadline;
+      i++
+    ) {
       await delay(100);
 
       const badPost = await fetch(`http://localhost:${port}/mcp`, {
@@ -4460,9 +4468,7 @@ it("does not extend a session's idle timeout on rejected POST or GET requests", 
       await badGet.text();
     }
 
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1), {
-      timeout: 5_000,
-    });
+    expect(onClose).toHaveBeenCalledTimes(1);
   } finally {
     await httpServer.close();
   }
@@ -4486,7 +4492,10 @@ it("does not extend a session's idle timeout on 413 oversized POST requests", as
   try {
     const sessionId = await initializeStreamSession(port);
 
-    for (let i = 0; i < 6; i++) {
+    // As above: the reap has to land while the 413s are still arriving.
+    const deadline = Date.now() + 3_000;
+
+    while (onClose.mock.calls.length === 0 && Date.now() < deadline) {
       await delay(100);
 
       const response = await collectRawResponse(port, (socket) => {
@@ -4502,9 +4511,7 @@ it("does not extend a session's idle timeout on 413 oversized POST requests", as
       expect(response).toContain("HTTP/1.1 413");
     }
 
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1), {
-      timeout: 5_000,
-    });
+    expect(onClose).toHaveBeenCalledTimes(1);
   } finally {
     await httpServer.close();
     consoleError.mockRestore();
