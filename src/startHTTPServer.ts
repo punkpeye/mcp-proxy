@@ -2581,7 +2581,10 @@ export const startHTTPServer = async <T extends ServerLike>({
   /**
    * @author https://dev.classmethod.jp/articles/mcp-sse/
    */
-  const requestListener: http.RequestListener = async (req, res) => {
+  const handleRequest = async (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): Promise<void> => {
     ensureUtf8ResponseCharset(res);
 
     // Apply CORS headers
@@ -2707,6 +2710,23 @@ export const startHTTPServer = async <T extends ServerLike>({
     }
 
     res.writeHead(404).end();
+  };
+
+  // Node never awaits a request listener, so a throw that escapes the handlers
+  // above would surface as an unhandled rejection - fatal under Node's default
+  // - and leave the client waiting on a response that never comes. The
+  // handlers settle the failures they expect; this is the backstop for the
+  // ones they do not.
+  const requestListener: http.RequestListener = (req, res) => {
+    void handleRequest(req, res).catch((error: unknown) => {
+      logger.error("[mcp-proxy] error handling request", error);
+
+      if (res.headersSent) {
+        res.end();
+      } else {
+        res.writeHead(500).end("Internal Server Error");
+      }
+    });
   };
 
   let httpServer: http.Server | https.Server;
