@@ -44,9 +44,12 @@ export const getProtectedResourceMetadataUrl = (resource: string): string => {
 /**
  * Sanitizes an auth-param value for use inside an RFC 9110 / RFC 6750
  * `WWW-Authenticate` quoted-string: collapses ASCII control characters
- * (including CR/LF, which otherwise make Node's `setHeader` throw
- * `ERR_INVALID_CHAR`) into single spaces and escapes backslashes before
- * double quotes.
+ * (including CR/LF) into single spaces, replaces anything outside printable
+ * ASCII with `?`, and escapes backslashes before double quotes.
+ *
+ * RFC 6750 allows printable ASCII only, and Node's `setHeader` throws
+ * `ERR_INVALID_CHAR` on a control character or anything above U+00FF - an
+ * em dash or an emoji in an `authenticate` error is enough.
  */
 export const escapeAuthParamValue = (value: string): string => {
   let sanitized = "";
@@ -63,7 +66,9 @@ export const escapeAuthParamValue = (value: string): string => {
     }
 
     previousWasControl = false;
-    if (char === "\\" || char === '"') {
+    if (code > 0x7e) {
+      sanitized += "?";
+    } else if (char === "\\" || char === '"') {
       sanitized += `\\${char}`;
     } else {
       sanitized += char;

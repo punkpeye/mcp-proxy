@@ -4430,3 +4430,36 @@ it("sanitizes multi-line and backslash-ending auth errors in WWW-Authenticate in
     consoleError.mockRestore();
   }
 });
+
+it("answers a GET whose auth error is not ASCII with a 401 instead of an unhandled rejection", async () => {
+  const port = await getRandomPort();
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  const httpServer = await startHTTPServer({
+    authenticate: async () => {
+      throw new Error("Token expired — sign in again \u{1F642}");
+    },
+    createServer: async () =>
+      new Server({ name: "test", version: "1.0.0" }, { capabilities: {} }),
+    port,
+  });
+
+  try {
+    const response = await fetch(`http://localhost:${port}/mcp`, {
+      headers: {
+        Accept: "text/event-stream",
+        "mcp-session-id": "any",
+      },
+      method: "GET",
+      signal: AbortSignal.timeout(2_000),
+    });
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get("WWW-Authenticate")).toBe(
+      'Bearer error="invalid_token", error_description="Token expired ? sign in again ?"',
+    );
+  } finally {
+    await httpServer.close();
+    consoleError.mockRestore();
+  }
+});

@@ -791,5 +791,17 @@ describe("AuthenticationMiddleware", () => {
         'error_description="Missing scope trailing backslash\\\\"',
       );
     });
+
+    it("should replace characters outside printable ASCII in WWW-Authenticate params", () => {
+      const middleware = new AuthenticationMiddleware({});
+
+      const unauthorized = middleware.getUnauthorizedResponse({
+        error_description: "Token expired — sign in again \u{1F642}",
+      });
+
+      expect(unauthorized.headers["WWW-Authenticate"]).toContain(
+        'error_description="Token expired ? sign in again ?"',
+      );
+    });
   });
 });
