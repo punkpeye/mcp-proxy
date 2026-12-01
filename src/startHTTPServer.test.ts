@@ -4463,3 +4463,133 @@ it("answers a GET whose auth error is not ASCII with a 401 instead of an unhandl
     consoleError.mockRestore();
   }
 });
+
+it("does not extend a session's idle timeout on rejected POST or GET requests", async () => {
+  const port = await getRandomPort();
+  const onClose = vi.fn().mockResolvedValue(undefined);
+
+  const httpServer = await startHTTPServer({
+    authenticate: async (req) =>
+      req.headers.authorization === "Bearer valid"
+        ? { authenticated: true }
+        : { authenticated: false, error: "Invalid token" },
+    createServer: async () =>
+      new Server({ name: "test", version: "1.0.0" }, { capabilities: {} }),
+    onClose,
+    port,
+    sessionIdleTimeout: 300,
+  });
+
+  try {
+    const initResponse = await fetch(`http://localhost:${port}/mcp`, {
+      body: JSON.stringify({
+        id: 1,
+        jsonrpc: "2.0",
+        method: "initialize",
+        params: {
+          capabilities: {},
+          clientInfo: { name: "test-client", version: "1.0.0" },
+          protocolVersion: "2025-03-26",
+        },
+      }),
+      headers: {
+        Accept: "application/json, text/event-stream",
+        Authorization: "Bearer valid",
+        "Content-Type": "application/json",
+      },
+      method: "POST",
+    });
+
+    expect(initResponse.status).toBe(200);
+    const sessionId = initResponse.headers.get("mcp-session-id");
+    await initResponse.text();
+    expect(sessionId).toBeTruthy();
+
+    // Keep sending unauthenticated POST and GET requests well inside
+    // sessionIdleTimeout of each other, and require the reap to happen while
+    // they are still arriving - once they stop, the session idles out either
+    // way. Before the fix, each 401 refreshed lastActivityAt twice (on entry
+    // and on close), so this loop ran to its deadline.
+    const deadline = Date.now() + 3_000;
+
+    for (
+      let i = 0;
+      onClose.mock.calls.length === 0 && Date.now() < deadline;
+      i++
+    ) {
+      await delay(100);
+
+      const badPost = await fetch(`http://localhost:${port}/mcp`, {
+        body: JSON.stringify({ id: i + 2, jsonrpc: "2.0", method: "ping" }),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          Authorization: "Bearer invalid",
+          "Content-Type": "application/json",
+          "mcp-session-id": sessionId!,
+        },
+        method: "POST",
+      });
+      expect(badPost.status).toBe(401);
+      await badPost.text();
+
+      const badGet = await fetch(`http://localhost:${port}/mcp`, {
+        headers: {
+          Accept: "text/event-stream",
+          Authorization: "Bearer invalid",
+          "mcp-session-id": sessionId!,
+        },
+        method: "GET",
+      });
+      expect(badGet.status).toBe(401);
+      await badGet.text();
+    }
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    await httpServer.close();
+  }
+}, 15_000);
+
+it("does not extend a session's idle timeout on 413 oversized POST requests", async () => {
+  const port = await getRandomPort();
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const onClose = vi.fn().mockResolvedValue(undefined);
+  const maxBodySize = 256;
+
+  const httpServer = await startHTTPServer({
+    createServer: async () =>
+      new Server({ name: "test", version: "1.0.0" }, { capabilities: {} }),
+    maxBodySize,
+    onClose,
+    port,
+    sessionIdleTimeout: 300,
+  });
+
+  try {
+    const sessionId = await initializeStreamSession(port);
+
+    // As above: the reap has to land while the 413s are still arriving.
+    const deadline = Date.now() + 3_000;
+
+    while (onClose.mock.calls.length === 0 && Date.now() < deadline) {
+      await delay(100);
+
+      const response = await collectRawResponse(port, (socket) => {
+        socket.write(
+          "POST /mcp HTTP/1.1\r\n" +
+            `Host: localhost:${port}\r\n` +
+            "Content-Type: application/json\r\n" +
+            `mcp-session-id: ${sessionId}\r\n` +
+            `Content-Length: ${maxBodySize * 4}\r\n` +
+            "\r\n",
+        );
+      });
+      expect(response).toContain("HTTP/1.1 413");
+    }
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    await httpServer.close();
+    consoleError.mockRestore();
+  }
+}, 15_000);

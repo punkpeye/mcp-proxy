@@ -1455,14 +1455,31 @@ type StreamSession<T> = {
 const trackSessionStream = <T>(
   session: StreamSession<T>,
   res: http.ServerResponse,
-) => {
-  session.lastActivityAt = Date.now();
+  options?: {
+    /**
+     * Defer updating `lastActivityAt` until `commitActivity()` is called.
+     * Keeps `openStreams` incremented so a slow legitimate upload or auth
+     * callback is not reaped mid-flight, while rejected (401/413) requests
+     * never extend the session's idle deadline.
+     */
+    deferActivity?: boolean;
+  },
+): { commitActivity: () => void } => {
+  let recordActivity = !options?.deferActivity;
+
+  if (recordActivity) {
+    session.lastActivityAt = Date.now();
+  }
 
   // A connection already gone by the time we get here has emitted `close`
   // as well, so subscribing now would hold the count above zero forever and
   // make the session immortal - the leak this is here to prevent.
   if (res.closed) {
-    return;
+    return {
+      commitActivity: () => {
+        session.lastActivityAt = Date.now();
+      },
+    };
   }
 
   session.openStreams += 1;
@@ -1470,9 +1487,18 @@ const trackSessionStream = <T>(
   // Fires for a completed response and an aborted one alike, so the count
   // cannot be stranded by a client vanishing mid-stream.
   res.once("close", () => {
-    session.lastActivityAt = Date.now();
+    if (recordActivity) {
+      session.lastActivityAt = Date.now();
+    }
     session.openStreams -= 1;
   });
+
+  return {
+    commitActivity: () => {
+      recordActivity = true;
+      session.lastActivityAt = Date.now();
+    },
+  };
 };
 
 /**
@@ -1603,9 +1629,9 @@ const handleStreamRequest = async <T extends ServerLike>({
         ? activeTransports[sessionId]
         : undefined;
 
-      if (pendingSession) {
-        trackSessionStream(pendingSession, res);
-      }
+      const pendingStream = pendingSession
+        ? trackSessionStream(pendingSession, res, { deferActivity: true })
+        : undefined;
 
       let transport: NodeStreamableHTTPServerTransport;
 
@@ -1640,6 +1666,8 @@ const handleStreamRequest = async <T extends ServerLike>({
       if (authentication.rejected) {
         return true;
       }
+
+      pendingStream?.commitActivity();
 
       const { authResult } = authentication;
 
@@ -2016,9 +2044,9 @@ const handleStreamRequest = async <T extends ServerLike>({
     // session this stream is about to attach to.
     const pendingSession = activeTransports[sessionId];
 
-    if (pendingSession) {
-      trackSessionStream(pendingSession, res);
-    }
+    const pendingStream = pendingSession
+      ? trackSessionStream(pendingSession, res, { deferActivity: true })
+      : undefined;
 
     const authentication = await authenticateRequest({
       authenticate,
@@ -2031,6 +2059,8 @@ const handleStreamRequest = async <T extends ServerLike>({
     if (authentication.rejected) {
       return true;
     }
+
+    pendingStream?.commitActivity();
 
     const activeTransport = activeTransports[sessionId];
 
