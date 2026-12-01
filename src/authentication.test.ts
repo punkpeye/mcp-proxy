@@ -759,5 +759,37 @@ describe("AuthenticationMiddleware", () => {
       const body = JSON.parse(response.body);
       expect(body.error.data.required_scopes).toEqual([]);
     });
+
+    it("should escape backslashes and strip CR/LF control characters in WWW-Authenticate params", () => {
+      const middleware = new AuthenticationMiddleware({
+        oauth: {
+          protectedResource: {
+            resource: "https://example.com",
+          },
+          realm: 'my\r\nrealm "1"\\',
+        },
+      });
+
+      const unauthorized = middleware.getUnauthorizedResponse({
+        error_description: "Token invalid\r\nDetails: path C:\\keys\\",
+      });
+      const unauthHeader = unauthorized.headers["WWW-Authenticate"];
+      expect(unauthHeader).not.toMatch(/[\r\n]/);
+      expect(unauthHeader).toContain('realm="my realm \\"1\\"\\\\"');
+      expect(unauthHeader).toContain(
+        'error_description="Token invalid Details: path C:\\\\keys\\\\"',
+      );
+
+      const scopeChallenge = middleware.getScopeChallengeResponse(
+        ["read\nwrite"],
+        "Missing scope\r\ntrailing backslash\\",
+      );
+      const scopeHeader = scopeChallenge.headers["WWW-Authenticate"];
+      expect(scopeHeader).not.toMatch(/[\r\n]/);
+      expect(scopeHeader).toContain('scope="read write"');
+      expect(scopeHeader).toContain(
+        'error_description="Missing scope trailing backslash\\\\"',
+      );
+    });
   });
 });

@@ -29,6 +29,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   AuthConfig,
   AuthenticationMiddleware,
+  escapeAuthParamValue,
   getProtectedResourceMetadataUrl,
 } from "./authentication.js";
 import { InMemoryEventStore } from "./InMemoryEventStore.js";
@@ -448,41 +449,41 @@ const getWWWAuthenticateHeader = (
 
   // Add realm if configured
   if (oauth?.realm) {
-    params.push(`realm="${oauth.realm}"`);
+    params.push(`realm="${escapeAuthParamValue(oauth.realm)}"`);
   }
 
   // Add resource_metadata if configured
   if (oauth?.protectedResource?.resource) {
     params.push(
-      `resource_metadata="${getProtectedResourceMetadataUrl(oauth.protectedResource.resource)}"`,
+      `resource_metadata="${escapeAuthParamValue(getProtectedResourceMetadataUrl(oauth.protectedResource.resource))}"`,
     );
   }
 
   // Add error from options or config (options takes precedence)
   const error = options?.error || oauth?.error;
   if (error) {
-    params.push(`error="${error}"`);
+    params.push(`error="${escapeAuthParamValue(error)}"`);
   }
 
   // Add error_description from options or config (options takes precedence)
   const error_description =
     options?.error_description || oauth?.error_description;
   if (error_description) {
-    // Escape quotes in error description
-    const escaped = error_description.replace(/"/g, '\\"');
-    params.push(`error_description="${escaped}"`);
+    params.push(
+      `error_description="${escapeAuthParamValue(error_description)}"`,
+    );
   }
 
   // Add error_uri from options or config (options takes precedence)
   const error_uri = options?.error_uri || oauth?.error_uri;
   if (error_uri) {
-    params.push(`error_uri="${error_uri}"`);
+    params.push(`error_uri="${escapeAuthParamValue(error_uri)}"`);
   }
 
   // Add scope from options or config (options takes precedence)
   const scope = options?.scope || oauth?.scope;
   if (scope) {
-    params.push(`scope="${scope}"`);
+    params.push(`scope="${escapeAuthParamValue(scope)}"`);
   }
 
   // A bare `Bearer` is a valid challenge (RFC 7235); auth-params are optional.

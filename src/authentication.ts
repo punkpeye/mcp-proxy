@@ -41,6 +41,38 @@ export const getProtectedResourceMetadataUrl = (resource: string): string => {
   return metadataUrl.toString();
 };
 
+/**
+ * Sanitizes an auth-param value for use inside an RFC 9110 / RFC 6750
+ * `WWW-Authenticate` quoted-string: collapses ASCII control characters
+ * (including CR/LF, which otherwise make Node's `setHeader` throw
+ * `ERR_INVALID_CHAR`) into single spaces and escapes backslashes before
+ * double quotes.
+ */
+export const escapeAuthParamValue = (value: string): string => {
+  let sanitized = "";
+  let previousWasControl = false;
+
+  for (const char of value) {
+    const code = char.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) {
+      if (!previousWasControl) {
+        sanitized += " ";
+        previousWasControl = true;
+      }
+      continue;
+    }
+
+    previousWasControl = false;
+    if (char === "\\" || char === '"') {
+      sanitized += `\\${char}`;
+    } else {
+      sanitized += char;
+    }
+  }
+
+  return sanitized.trim();
+};
+
 export class AuthenticationMiddleware {
   constructor(private config: AuthConfig = {}) {}
 
@@ -55,24 +87,24 @@ export class AuthenticationMiddleware {
     const params: string[] = [];
 
     if (this.config.oauth?.realm) {
-      params.push(`realm="${this.config.oauth.realm}"`);
+      params.push(`realm="${escapeAuthParamValue(this.config.oauth.realm)}"`);
     }
 
     params.push(
       'error="insufficient_scope"',
-      `scope="${requiredScopes.join(" ")}"`,
+      `scope="${escapeAuthParamValue(requiredScopes.join(" "))}"`,
     );
 
     if (this.config.oauth?.protectedResource?.resource) {
       params.push(
-        `resource_metadata="${getProtectedResourceMetadataUrl(this.config.oauth.protectedResource.resource)}"`,
+        `resource_metadata="${escapeAuthParamValue(getProtectedResourceMetadataUrl(this.config.oauth.protectedResource.resource))}"`,
       );
     }
 
     if (errorDescription) {
-      // Escape quotes in description
-      const escaped = errorDescription.replace(/"/g, '\\"');
-      params.push(`error_description="${escaped}"`);
+      params.push(
+        `error_description="${escapeAuthParamValue(errorDescription)}"`,
+      );
     }
 
     const headers: Record<string, string> = {
@@ -114,39 +146,39 @@ export class AuthenticationMiddleware {
 
     // Add realm if configured
     if (this.config.oauth?.realm) {
-      params.push(`realm="${this.config.oauth.realm}"`);
+      params.push(`realm="${escapeAuthParamValue(this.config.oauth.realm)}"`);
     }
 
     // Add resource_metadata if configured
     if (this.config.oauth?.protectedResource?.resource) {
       params.push(
-        `resource_metadata="${getProtectedResourceMetadataUrl(this.config.oauth.protectedResource.resource)}"`,
+        `resource_metadata="${escapeAuthParamValue(getProtectedResourceMetadataUrl(this.config.oauth.protectedResource.resource))}"`,
       );
     }
 
     // Add error from options or config (options takes precedence)
     const error = options?.error || this.config.oauth?.error || "invalid_token";
-    params.push(`error="${error}"`);
+    params.push(`error="${escapeAuthParamValue(error)}"`);
 
     // Add error_description from options or config (options takes precedence)
     const error_description =
       options?.error_description ||
       this.config.oauth?.error_description ||
       "Unauthorized: Invalid or missing API key";
-    // Escape quotes in error description
-    const escaped = error_description.replace(/"/g, '\\"');
-    params.push(`error_description="${escaped}"`);
+    params.push(
+      `error_description="${escapeAuthParamValue(error_description)}"`,
+    );
 
     // Add error_uri from options or config (options takes precedence)
     const error_uri = options?.error_uri || this.config.oauth?.error_uri;
     if (error_uri) {
-      params.push(`error_uri="${error_uri}"`);
+      params.push(`error_uri="${escapeAuthParamValue(error_uri)}"`);
     }
 
     // Add scope from options or config (options takes precedence)
     const scope = options?.scope || this.config.oauth?.scope;
     if (scope) {
-      params.push(`scope="${scope}"`);
+      params.push(`scope="${escapeAuthParamValue(scope)}"`);
     }
 
     headers["WWW-Authenticate"] = `Bearer ${params.join(", ")}`;

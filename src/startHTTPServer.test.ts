@@ -4387,3 +4387,46 @@ it("pauses the request stream when a chunked body overflows the cap, instead of 
 
   expect(dataAfterResolve).toBe(0);
 });
+
+it("sanitizes multi-line and backslash-ending auth errors in WWW-Authenticate instead of throwing ERR_INVALID_CHAR", async () => {
+  const port = await getRandomPort();
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  const httpServer = await startHTTPServer({
+    authenticate: async () => {
+      throw new Error("Token verification failed\r\nCause: C:\\certs\\root\\");
+    },
+    createServer: async () =>
+      new Server({ name: "test", version: "1.0.0" }, { capabilities: {} }),
+    port,
+    stateless: true,
+  });
+
+  try {
+    const response = await fetch(`http://localhost:${port}/mcp`, {
+      body: JSON.stringify({
+        id: 1,
+        jsonrpc: "2.0",
+        method: "initialize",
+        params: {
+          capabilities: {},
+          clientInfo: { name: "test", version: "1.0.0" },
+          protocolVersion: "2025-03-26",
+        },
+      }),
+      headers: {
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+      },
+      method: "POST",
+    });
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get("WWW-Authenticate")).toBe(
+      'Bearer error="invalid_token", error_description="Token verification failed Cause: C:\\\\certs\\\\root\\\\"',
+    );
+  } finally {
+    await httpServer.close();
+    consoleError.mockRestore();
+  }
+});
