@@ -679,9 +679,9 @@ describe("getUpstreamBridge", () => {
     await started;
 
     // Client disconnects while `file:///a` is in flight and `file:///b` is
-    // still queued. Before the fix, `release()` snapshotted `owned` before
-    // `file:///b` entered it, so `file:///b` subscribed after `release()` and
-    // leaked upstream forever.
+    // still queued. `file:///b` is not in `owned` yet, so a release that
+    // snapshots `owned` here misses it, and it subscribes into a lease nobody
+    // holds.
     lease.release();
     finishFirst();
 
@@ -742,5 +742,8 @@ describe("getUpstreamBridge", () => {
     // mutation fired against the closed bridge.
     expect(stub.subscribeResource).toHaveBeenCalledTimes(1);
     expect(stub.unsubscribeResource).not.toHaveBeenCalled();
+
+    // Skipping the upstream call must not leave the URI owned.
+    expect(lease.owns("file:///a")).toBe(false);
   });
 });

@@ -487,7 +487,9 @@ const createBridge = ({
       let released = false;
 
       const releaseUri = async (uri: string) => {
-        if (closed || !owned.delete(uri)) {
+        // Dropped from `owned` even after `close()`, so `owns` never reports a
+        // URI this lease gave up; only the upstream call is skipped.
+        if (!owned.delete(uri) || closed) {
           return;
         }
 
@@ -553,12 +555,6 @@ const createBridge = ({
           // `subscribeUpstream`, and any queued behind it will bail out on
           // `released` before touching `owned` or `refcounts`.
           void enqueue(async () => {
-            if (closed) {
-              owned.clear();
-
-              return;
-            }
-
             for (const uri of [...owned]) {
               try {
                 await releaseUri(uri);
@@ -597,10 +593,9 @@ export const acquireListenSubscriptions = async ({
 }): Promise<() => void> => {
   const lease = getUpstreamBridge({ client, requestTimeout }).subscribe({});
 
-  // Settled rather than `Promise.all`, which rejects on the first failure while
-  // its siblings are still on the bridge's queue. Releasing then snapshots an
-  // `owned` set that has not finished growing, and every URI queued behind the
-  // failure is subscribed after the release and held for good.
+  // Settled rather than `Promise.all`, so the hook fails only once every
+  // sibling is done with the upstream, and the release below hands back all of
+  // what it accepted in one pass.
   const outcomes = await Promise.allSettled(
     uris.map((uri) => lease.addResourceSubscription(uri)),
   );
