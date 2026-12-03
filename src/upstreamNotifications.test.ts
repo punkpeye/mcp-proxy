@@ -649,4 +649,101 @@ describe("getUpstreamBridge", () => {
 
     expect(stub.closes).toEqual([1]);
   });
+
+  it("does not subscribe a URI whose lease was released while queued", async () => {
+    const stub = createStubClient({ era: "legacy" });
+
+    let firstStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    let finishFirst!: () => void;
+    const firstBlocked = new Promise<void>((resolve) => {
+      finishFirst = resolve;
+    });
+
+    stub.subscribeResource.mockImplementationOnce(async ({ uri }) => {
+      firstStarted();
+      await firstBlocked;
+
+      return { uri };
+    });
+
+    const bridge = getUpstreamBridge({ client: asClient(stub) });
+    const lease = bridge.subscribe({ resourceUpdated: vi.fn() });
+
+    // `file:///a` takes the mutation queue; `file:///b` is queued behind it.
+    const first = lease.addResourceSubscription("file:///a");
+    const second = lease.addResourceSubscription("file:///b");
+
+    await started;
+
+    // Client disconnects while `file:///a` is in flight and `file:///b` is
+    // still queued. `file:///b` is not in `owned` yet, so a release that
+    // snapshots `owned` here misses it, and it subscribes into a lease nobody
+    // holds.
+    lease.release();
+    finishFirst();
+
+    await Promise.all([first, second]);
+
+    await vi.waitFor(() => {
+      expect(stub.unsubscribeResource).toHaveBeenCalledWith(
+        { uri: "file:///a" },
+        undefined,
+      );
+    });
+
+    expect(stub.subscribeResource).toHaveBeenCalledTimes(1);
+    expect(stub.subscribeResource).toHaveBeenCalledWith(
+      { uri: "file:///a" },
+      undefined,
+    );
+    expect(stub.unsubscribeResource).toHaveBeenCalledTimes(1);
+    expect(lease.owns("file:///a")).toBe(false);
+    expect(lease.owns("file:///b")).toBe(false);
+  });
+
+  it("skips queued subscribe and unsubscribe calls after bridge.close()", async () => {
+    const stub = createStubClient({ era: "legacy" });
+
+    let firstStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    let finishFirst!: () => void;
+    const firstBlocked = new Promise<void>((resolve) => {
+      finishFirst = resolve;
+    });
+
+    stub.subscribeResource.mockImplementationOnce(async ({ uri }) => {
+      firstStarted();
+      await firstBlocked;
+
+      return { uri };
+    });
+
+    const bridge = getUpstreamBridge({ client: asClient(stub) });
+    const lease = bridge.subscribe({ resourceUpdated: vi.fn() });
+
+    const first = lease.addResourceSubscription("file:///a");
+    const second = lease.addResourceSubscription("file:///b");
+    const removeFirst = lease.removeResourceSubscription("file:///a");
+
+    await started;
+
+    const closing = bridge.close();
+
+    finishFirst();
+
+    await Promise.all([first, second, removeFirst, closing]);
+
+    // Only the call already in flight before `close()` ran; neither queued
+    // mutation fired against the closed bridge.
+    expect(stub.subscribeResource).toHaveBeenCalledTimes(1);
+    expect(stub.unsubscribeResource).not.toHaveBeenCalled();
+
+    // Skipping the upstream call must not leave the URI owned.
+    expect(lease.owns("file:///a")).toBe(false);
+  });
 });

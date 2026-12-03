@@ -484,6 +484,28 @@ const createBridge = ({
       });
 
       const owned = new Set<string>();
+      let released = false;
+
+      const releaseUri = async (uri: string) => {
+        // Dropped from `owned` even after `close()`, so `owns` never reports a
+        // URI this lease gave up; only the upstream call is skipped.
+        if (!owned.delete(uri) || closed) {
+          return;
+        }
+
+        const remaining = (refcounts.get(uri) ?? 1) - 1;
+
+        if (remaining > 0) {
+          // Another downstream connection still wants it.
+          refcounts.set(uri, remaining);
+
+          return;
+        }
+
+        refcounts.delete(uri);
+
+        await unsubscribeUpstream(uri);
+      };
 
       /**
        * Queued so the refcount change and the upstream call it implies are one
@@ -492,29 +514,12 @@ const createBridge = ({
        * and the late unsubscribe cancels a subscription that is wanted again.
        */
       const removeResourceSubscription = (uri: string) =>
-        enqueue(async () => {
-          if (!owned.delete(uri)) {
-            return;
-          }
-
-          const remaining = (refcounts.get(uri) ?? 1) - 1;
-
-          if (remaining > 0) {
-            // Another downstream connection still wants it.
-            refcounts.set(uri, remaining);
-
-            return;
-          }
-
-          refcounts.delete(uri);
-
-          await unsubscribeUpstream(uri);
-        });
+        enqueue(() => releaseUri(uri));
 
       return {
         addResourceSubscription: (uri) =>
           enqueue(async () => {
-            if (owned.has(uri)) {
+            if (closed || released || owned.has(uri)) {
               return;
             }
 
@@ -542,16 +547,25 @@ const createBridge = ({
           }),
         owns: (uri) => owned.has(uri),
         release: () => {
+          released = true;
           sinks.delete(sink);
 
-          for (const uri of [...owned]) {
-            removeResourceSubscription(uri).catch((error: unknown) => {
-              console.error(
-                `[mcp-proxy] error releasing upstream subscription for ${uri}`,
-                error,
-              );
-            });
-          }
+          // Queued rather than snapshotting `owned` synchronously: an
+          // in-flight `addResourceSubscription` may still be awaiting
+          // `subscribeUpstream`, and any queued behind it will bail out on
+          // `released` before touching `owned` or `refcounts`.
+          void enqueue(async () => {
+            for (const uri of [...owned]) {
+              try {
+                await releaseUri(uri);
+              } catch (error) {
+                console.error(
+                  `[mcp-proxy] error releasing upstream subscription for ${uri}`,
+                  error,
+                );
+              }
+            }
+          });
         },
         removeResourceSubscription,
       };
@@ -579,10 +593,9 @@ export const acquireListenSubscriptions = async ({
 }): Promise<() => void> => {
   const lease = getUpstreamBridge({ client, requestTimeout }).subscribe({});
 
-  // Settled rather than `Promise.all`, which rejects on the first failure while
-  // its siblings are still on the bridge's queue. Releasing then snapshots an
-  // `owned` set that has not finished growing, and every URI queued behind the
-  // failure is subscribed after the release and held for good.
+  // Settled rather than `Promise.all`, so the hook fails only once every
+  // sibling is done with the upstream, and the release below hands back all of
+  // what it accepted in one pass.
   const outcomes = await Promise.allSettled(
     uris.map((uri) => lease.addResourceSubscription(uri)),
   );
