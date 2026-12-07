@@ -4593,3 +4593,54 @@ it("does not extend a session's idle timeout on 413 oversized POST requests", as
     consoleError.mockRestore();
   }
 }, 15_000);
+
+it.each([
+  {
+    cors: undefined,
+    expected: "*",
+    name: "the default options answer Origin: null",
+    origin: "null",
+  },
+  {
+    cors: { origin: ["chrome-extension://abcdefghijklmnop"] },
+    expected: "chrome-extension://abcdefghijklmnop",
+    name: "an origin list allows a browser extension origin",
+    origin: "chrome-extension://abcdefghijklmnop",
+  },
+  {
+    cors: { origin: (origin: string) => origin === "tauri://localhost" },
+    expected: "tauri://localhost",
+    name: "an origin function receives a tauri origin as sent",
+    origin: "tauri://localhost",
+  },
+])("$name", async ({ cors, expected, origin }) => {
+  const port = await getRandomPort();
+
+  const httpServer = await startHTTPServer({
+    cors,
+    createServer: async () => {
+      const mcpServer = new Server(
+        { name: "test", version: "1.0.0" },
+        { capabilities: {} },
+      );
+      return mcpServer;
+    },
+    port,
+  });
+
+  try {
+    const response = await fetch(`http://localhost:${port}/mcp`, {
+      headers: {
+        "Access-Control-Request-Method": "POST",
+        Origin: origin,
+      },
+      method: "OPTIONS",
+    });
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(expected);
+    expect(response.headers.get("Vary")).toBe("Origin");
+  } finally {
+    await httpServer.close();
+  }
+});
