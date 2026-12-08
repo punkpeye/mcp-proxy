@@ -1131,7 +1131,7 @@ const applyCorsHeaders = (
       );
     }
   } catch (error) {
-    logger.error("[mcp-proxy] error parsing origin", error);
+    logger.error("[mcp-proxy] error applying CORS headers", error);
   }
 };
 
