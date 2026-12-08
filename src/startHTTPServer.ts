@@ -1052,7 +1052,11 @@ const applyCorsHeaders = (
   }
 
   try {
-    const origin = new URL(req.headers.origin);
+    // The header is already a serialized origin, compared as sent. Parsing it
+    // as a URL throws on `null` (file:// pages, sandboxed frames) and turns
+    // the origin of any scheme other than http(s), such as chrome-extension:
+    // or tauri:, into "null".
+    const origin = req.headers.origin;
 
     // Handle origin
     let allowedOrigin = "*";
@@ -1060,13 +1064,11 @@ const applyCorsHeaders = (
       if (typeof finalCorsOptions.origin === "string") {
         allowedOrigin = finalCorsOptions.origin;
       } else if (Array.isArray(finalCorsOptions.origin)) {
-        allowedOrigin = finalCorsOptions.origin.includes(origin.origin)
-          ? origin.origin
+        allowedOrigin = finalCorsOptions.origin.includes(origin)
+          ? origin
           : "false";
       } else if (typeof finalCorsOptions.origin === "function") {
-        allowedOrigin = finalCorsOptions.origin(origin.origin)
-          ? origin.origin
-          : "false";
+        allowedOrigin = finalCorsOptions.origin(origin) ? origin : "false";
       }
     }
 
@@ -1129,7 +1131,7 @@ const applyCorsHeaders = (
       );
     }
   } catch (error) {
-    logger.error("[mcp-proxy] error parsing origin", error);
+    logger.error("[mcp-proxy] error applying CORS headers", error);
   }
 };
 
