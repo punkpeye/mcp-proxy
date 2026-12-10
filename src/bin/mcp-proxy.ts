@@ -52,6 +52,11 @@ const argv = await yargs(hideBin(process.argv))
   .usage("$0 [options] -- <command> [args...]\n       $0 <command> [args...]")
   .env("MCP_PROXY")
   .parserConfiguration({
+    // Stop at the command, so that its own flags (`npx -y pkg`) are passed to
+    // it rather than parsed as mcp-proxy options.
+    "halt-at-non-option": true,
+    // Pass the command's arguments as written: `1e3` stays `1e3`.
+    "parse-positional-numbers": false,
     "populate--": true,
   })
   .options({
