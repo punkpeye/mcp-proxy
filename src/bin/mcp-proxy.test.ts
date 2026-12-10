@@ -134,3 +134,75 @@ describe("mcp-proxy CLI endpoint options", () => {
     expect((await initialize(`${baseUrl}/custom`)).status).toBe(404);
   }, 30000);
 });
+
+describe("mcp-proxy CLI command arguments", () => {
+  /**
+   * Run the CLI, and return the arguments the spawned command received. The
+   * fixture prints them to stderr, which mcp-proxy passes through, and exits.
+   */
+  const spawnedArgs = async (cliArgs: string[]) => {
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([key]) => !key.startsWith("MCP_PROXY"),
+      ),
+    );
+
+    const proc = spawn("tsx", ["src/bin/mcp-proxy.ts", ...cliArgs], {
+      env,
+      stdio: "pipe",
+    });
+
+    let stderr = "";
+
+    proc.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+
+    try {
+      for (let attempt = 0; attempt < 200; attempt++) {
+        const match = /^argv: (.*)$/m.exec(stderr);
+
+        if (match) {
+          return JSON.parse(match[1]) as string[];
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    } finally {
+      proc.kill();
+    }
+
+    throw new Error(`the command never reported its arguments:\n${stderr}`);
+  };
+
+  it("passes the command's own flags through without --", async () => {
+    expect(
+      await spawnedArgs([
+        "--port",
+        "0",
+        "tsx",
+        "src/fixtures/print-argv.ts",
+        "-y",
+        "@scope/pkg",
+        "--port",
+        "3000",
+        "1e3",
+      ]),
+    ).toEqual(["-y", "@scope/pkg", "--port", "3000", "1e3"]);
+  }, 30000);
+
+  it("passes everything after -- to the command as written", async () => {
+    expect(
+      await spawnedArgs([
+        "--port",
+        "0",
+        "--",
+        "tsx",
+        "src/fixtures/print-argv.ts",
+        "-y",
+        "@scope/pkg",
+        "1.0",
+      ]),
+    ).toEqual(["-y", "@scope/pkg", "1.0"]);
+  }, 30000);
+});

@@ -52,6 +52,11 @@ const argv = await yargs(hideBin(process.argv))
   .usage("$0 [options] -- <command> [args...]\n       $0 <command> [args...]")
   .env("MCP_PROXY")
   .parserConfiguration({
+    // Stop at the command, so that its own flags (`npx -y pkg`) are passed to
+    // it rather than parsed as mcp-proxy options.
+    "halt-at-non-option": true,
+    // Pass the command's arguments as written: `1e3` stays `1e3`.
+    "parse-positional-numbers": false,
     "populate--": true,
   })
   .options({
@@ -211,17 +216,17 @@ const corsOption =
     ? { allowedHeaders: [...DEFAULT_ALLOWED_HEADERS, ...argv.corsAddAllowedHeader] }
     : undefined;
 
-// If -- separator was used, everything after -- is the command and its args
+// `halt-at-non-option` puts the command and everything after it in `--`,
+// whether or not the separator was written.
 const dashDashArgs = argv["--"] as string[] | undefined;
 
 let finalCommand: string;
 let finalArgs: string[];
 
 if (dashDashArgs && dashDashArgs.length > 0) {
-  // -- was used: first item after -- is command, rest are args
   [finalCommand, ...finalArgs] = dashDashArgs;
 } else if (argv.command) {
-  // No -- used: use positional command and args
+  // Reached only when the command comes from MCP_PROXY_COMMAND.
   finalCommand = argv.command as string;
   finalArgs = (argv.args as string[]) || [];
 } else {
