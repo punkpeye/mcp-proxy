@@ -191,7 +191,7 @@ describe("mcp-proxy CLI command arguments", () => {
     ).toEqual(["-y", "@scope/pkg", "--port", "3000", "1e3"]);
   }, 30000);
 
-  it("passes everything after -- to the command", async () => {
+  it("passes everything after -- to the command as written", async () => {
     expect(
       await spawnedArgs([
         "--port",
@@ -201,7 +201,8 @@ describe("mcp-proxy CLI command arguments", () => {
         "src/fixtures/print-argv.ts",
         "-y",
         "@scope/pkg",
+        "1.0",
       ]),
-    ).toEqual(["-y", "@scope/pkg"]);
+    ).toEqual(["-y", "@scope/pkg", "1.0"]);
   }, 30000);
 });
