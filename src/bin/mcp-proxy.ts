@@ -52,6 +52,10 @@ const argv = await yargs(hideBin(process.argv))
   .usage("$0 [options] -- <command> [args...]\n       $0 <command> [args...]")
   .env("MCP_PROXY")
   .parserConfiguration({
+    // One value per array option (`--corsAddAllowedHeader X-API-Key`), so the
+    // command that follows is not taken as more values; repeating the flag
+    // still adds more.
+    "greedy-arrays": false,
     // Stop at the command, so that its own flags (`npx -y pkg`) are passed to
     // it rather than parsed as mcp-proxy options.
     "halt-at-non-option": true,

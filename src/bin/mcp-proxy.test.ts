@@ -126,6 +126,24 @@ describe("mcp-proxy CLI endpoint options", () => {
     expect((await initialize(`${baseUrl}/ignored`)).status).toBe(404);
   }, 30000);
 
+  it("adds every repeated --corsAddAllowedHeader to the allowed headers", async () => {
+    const baseUrl = await startCli([
+      "--corsAddAllowedHeader",
+      "X-API-Key",
+      "--corsAddAllowedHeader",
+      "X-Trace-Id",
+    ]);
+
+    const response = await fetch(`${baseUrl}/mcp`, {
+      headers: { Origin: "https://example.com" },
+      method: "OPTIONS",
+    });
+
+    const allowedHeaders = response.headers.get("Access-Control-Allow-Headers");
+    expect(allowedHeaders).toContain("X-API-Key");
+    expect(allowedHeaders).toContain("X-Trace-Id");
+  }, 30000);
+
   it("ignores --endpoint and keeps both defaults without --server", async () => {
     const baseUrl = await startCli(["--endpoint", "/custom"]);
 
@@ -189,6 +207,21 @@ describe("mcp-proxy CLI command arguments", () => {
         "1e3",
       ]),
     ).toEqual(["-y", "@scope/pkg", "--port", "3000", "1e3"]);
+  }, 30000);
+
+  it("takes one value per --corsAddAllowedHeader without --", async () => {
+    expect(
+      await spawnedArgs([
+        "--port",
+        "0",
+        "--corsAddAllowedHeader",
+        "X-API-Key",
+        "tsx",
+        "src/fixtures/print-argv.ts",
+        "-y",
+        "@scope/pkg",
+      ]),
+    ).toEqual(["-y", "@scope/pkg"]);
   }, 30000);
 
   it("passes everything after -- to the command as written", async () => {
