@@ -239,3 +239,68 @@ describe("mcp-proxy CLI command arguments", () => {
     ).toEqual(["-y", "@scope/pkg", "1.0"]);
   }, 30000);
 });
+
+describe("mcp-proxy CLI numeric options", () => {
+  /**
+   * Run the CLI until it exits, or until it starts serving, which means it
+   * accepted the options; it is stopped there.
+   */
+  const runCli = (cliArgs: string[]) =>
+    new Promise<{ exitCode: null | number; stderr: string }>((resolve) => {
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) => !key.startsWith("MCP_PROXY"),
+        ),
+      );
+
+      const proc = spawn(
+        "tsx",
+        [
+          "src/bin/mcp-proxy.ts",
+          ...cliArgs,
+          "--",
+          "tsx",
+          "src/fixtures/simple-stdio-server.ts",
+        ],
+        { env, stdio: "pipe" },
+      );
+
+      let stderr = "";
+      let stdout = "";
+
+      proc.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+
+      proc.stdout.on("data", (chunk) => {
+        stdout += chunk;
+
+        if (stdout.includes("starting server on port")) {
+          proc.kill();
+        }
+      });
+
+      proc.on("exit", (exitCode) => {
+        resolve({ exitCode, stderr });
+      });
+    });
+
+  it.each([
+    "connectionTimeout",
+    "gracefulShutdownTimeout",
+    "keepAliveTimeout",
+    "port",
+    "requestTimeout",
+  ])("refuses a --%s that is not a number", async (option) => {
+    const portArgs = option === "port" ? [] : ["--port", "0"];
+
+    expect(
+      await runCli(["--host", "127.0.0.1", ...portArgs, `--${option}`, "5m"]),
+    ).toEqual({
+      exitCode: 1,
+      stderr: expect.stringContaining(
+        `Error: --${option} must be a number >= 0 (got NaN).`,
+      ),
+    });
+  }, 30000);
+});
