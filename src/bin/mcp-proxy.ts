@@ -215,6 +215,23 @@ if (!(argv.sessionIdleTimeout >= 0)) {
   process.exit(1);
 }
 
+// yargs reads a value that is not a number, such as `5m`, as NaN, which would
+// otherwise reach the timers and `listen` as is.
+for (const option of [
+  "connectionTimeout",
+  "gracefulShutdownTimeout",
+  "keepAliveTimeout",
+  "port",
+  "requestTimeout",
+] as const) {
+  if (!(argv[option] >= 0)) {
+    console.error(
+      `Error: --${option} must be a number >= 0 (got ${String(argv[option])}).`,
+    );
+    process.exit(1);
+  }
+}
+
 const corsOption =
   argv.corsAddAllowedHeader && argv.corsAddAllowedHeader.length > 0
     ? { allowedHeaders: [...DEFAULT_ALLOWED_HEADERS, ...argv.corsAddAllowedHeader] }
