@@ -279,7 +279,7 @@ CORS is enabled by default with:
 - **Methods**: `GET, POST, DELETE, OPTIONS`
 - **Headers**: `Content-Type, Authorization, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-Id, Mcp-Method, Mcp-Name`
 - **Credentials**: `true`
-- **Exposed Headers**: `Mcp-Session-Id`
+- **Exposed Headers**: `Mcp-Session-Id, WWW-Authenticate`
 
 `Access-Control-Allow-Credentials` is omitted whenever the allowed origin comes
 out as `*`, because the Fetch Standard makes a browser
@@ -312,7 +312,9 @@ const cors: CorsOptions = {
   // own: dropping Mcp-Method/Mcp-Name breaks browser clients on 2026-07-28.
   allowedHeaders: "*",
 
-  exposedHeaders: ["Mcp-Session-Id"],
+  // Also replaces the defaults. Browser clients read the session id and the
+  // authorization challenge from these.
+  exposedHeaders: ["Mcp-Session-Id", "WWW-Authenticate"],
   credentials: true,
   maxAge: 86400,
 };
