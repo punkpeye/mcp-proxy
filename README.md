@@ -181,7 +181,7 @@ npm install mcp-proxy
 
 ```bash
 # no mcp-proxy options
-npx mcp-proxy npx -y @anthropic/mcp-server-filesystem /path
+npx mcp-proxy npx -y @modelcontextprotocol/server-filesystem /path
 
 # with mcp-proxy options
 npx mcp-proxy --port 8080 --shell -- tsx server.js
@@ -263,7 +263,7 @@ Clients pass it as a transport header:
 ```typescript
 const transport = new StreamableHTTPClientTransport(
   new URL("http://localhost:8080/mcp"),
-  { headers: { "X-API-Key": "your-secret-key" } },
+  { requestInit: { headers: { "X-API-Key": "your-secret-key" } } },
 );
 ```
 
@@ -397,7 +397,7 @@ import { startHTTPServer } from "mcp-proxy";
 
 const { close, notify } = await startHTTPServer({
   createServer: async () => {
-    return new Server();
+    return new Server({ name: "example-server", version: "1.0.0" });
   },
   port: 8080,
   stateless: false, // Optional: enable stateless mode for streamable HTTP transport
