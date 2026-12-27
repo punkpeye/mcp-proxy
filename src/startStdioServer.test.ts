@@ -226,4 +226,44 @@ describe("startStdioServer.test.ts", () => {
       "Use start-notification-stream to receive periodic notifications.",
     );
   }, 30000);
+
+  it("applies requestTimeout to forwarded requests", async () => {
+    const stdioTransport = new StdioClientTransport({
+      args: [
+        "src/fixtures/simple-stdio-proxy-server.ts",
+        JSON.stringify({
+          requestTimeout: 1000,
+          serverType: ServerType.HTTPStream,
+          url: `http://127.0.0.1:${port}/mcp`,
+        }),
+      ],
+      command: "tsx",
+    });
+
+    const stdioClient = new Client(
+      {
+        name: "mcp-proxy",
+        version: "1.0.0",
+      },
+      {
+        capabilities: {},
+      },
+    );
+
+    await stdioClient.connect(stdioTransport);
+
+    // The tool runs for 3 s and this client waits 60 s, so only the proxy's own
+    // limit can end the call.
+    await expect(
+      stdioClient.callTool({
+        arguments: {
+          count: 30,
+          interval: 100,
+        },
+        name: "start-notification-stream",
+      }),
+    ).rejects.toThrow("Request timed out");
+
+    await stdioClient.close();
+  }, 30000);
 });

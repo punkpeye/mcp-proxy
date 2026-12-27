@@ -168,3 +168,23 @@ describe("startStdioServer owned upstream cleanup", () => {
     expect(closeClient).not.toHaveBeenCalled();
   });
 });
+
+it("hands requestTimeout to proxyServer, also for a caller-supplied client", async () => {
+  const server = new Server(
+    { name: "stdio", version: "1" },
+    { capabilities: {} },
+  );
+  vi.spyOn(server, "connect").mockResolvedValue(undefined);
+
+  await startStdioServer({
+    initStdioServer: async () => server,
+    initStreamClient: async () => clientWithClose(vi.fn()),
+    requestTimeout: 300_000,
+    serverType: ServerType.HTTPStream,
+    url: "https://example.com/mcp",
+  });
+
+  expect(vi.mocked(proxyServer).mock.lastCall?.[0].requestTimeout).toBe(
+    300_000,
+  );
+});

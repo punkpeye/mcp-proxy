@@ -50,6 +50,7 @@ export const resolveVersionNegotiation = (
 export const startStdioServer = async ({
   initStdioServer,
   initStreamClient,
+  requestTimeout,
   serverType,
   transportOptions = {},
   upstreamProtocol = "legacy",
@@ -61,6 +62,12 @@ export const startStdioServer = async ({
    * configure `versionNegotiation` on the client you construct.
    */
   initStreamClient?: () => Promise<Client>;
+  /**
+   * Timeout in milliseconds applied to every forwarded request. Left out, the
+   * SDK's default of 60 seconds applies, however long the caller is willing to
+   * wait.
+   */
+  requestTimeout?: number;
   serverType: ServerType;
   transportOptions?:
     | SSEClientTransportOptions
@@ -104,6 +111,7 @@ export const startStdioServer = async ({
 
     await proxyServer({
       client: streamClient,
+      requestTimeout,
       server: stdioServer,
       serverCapabilities,
     });
