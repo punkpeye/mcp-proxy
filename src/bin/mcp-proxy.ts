@@ -228,6 +228,16 @@ if (!(argv.sessionIdleTimeout >= 0)) {
   process.exit(1);
 }
 
+// Any of the three starts an HTTPS server, which fails every handshake unless
+// it has both a certificate and its key.
+if (
+  (argv.sslCa || argv.sslCert || argv.sslKey) &&
+  !(argv.sslCert && argv.sslKey)
+) {
+  console.error("Error: HTTPS needs both --sslCert and --sslKey.");
+  process.exit(1);
+}
+
 // yargs reads a value that is not a number, such as `5m`, as NaN, which would
 // otherwise reach the timers and `listen` as is.
 for (const option of [

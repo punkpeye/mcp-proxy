@@ -240,7 +240,7 @@ describe("mcp-proxy CLI command arguments", () => {
   }, 30000);
 });
 
-describe("mcp-proxy CLI numeric options", () => {
+describe("mcp-proxy CLI option checks", () => {
   /**
    * Run the CLI until it exits, or until it starts serving, which means it
    * accepted the options; it is stopped there.
@@ -284,6 +284,40 @@ describe("mcp-proxy CLI numeric options", () => {
         resolve({ exitCode, stderr });
       });
     });
+
+  const sslCa = ["--sslCa", "src/fixtures/certs/ca-cert.pem"];
+  const sslCert = ["--sslCert", "src/fixtures/certs/server-cert.pem"];
+  const sslKey = ["--sslKey", "src/fixtures/certs/server-key.pem"];
+
+  it.each([
+    { cliArgs: sslCert },
+    { cliArgs: sslKey },
+    { cliArgs: sslCa },
+  ])("refuses HTTPS without a certificate and its key: $cliArgs", async ({
+    cliArgs,
+  }) => {
+    expect(
+      await runCli(["--host", "127.0.0.1", "--port", "0", ...cliArgs]),
+    ).toEqual({
+      exitCode: 1,
+      stderr: expect.stringContaining(
+        "Error: HTTPS needs both --sslCert and --sslKey.",
+      ),
+    });
+  }, 30000);
+
+  it("does not refuse a certificate with its key", async () => {
+    const { stderr } = await runCli([
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "0",
+      ...sslCert,
+      ...sslKey,
+    ]);
+
+    expect(stderr).not.toContain("Error:");
+  }, 30000);
 
   it.each([
     "connectionTimeout",
