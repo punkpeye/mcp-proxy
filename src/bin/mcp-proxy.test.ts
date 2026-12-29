@@ -304,3 +304,77 @@ describe("mcp-proxy CLI numeric options", () => {
     });
   }, 30000);
 });
+
+describe("mcp-proxy CLI MCP_PROXY_PORT", () => {
+  /**
+   * Run the CLI until it logs the port it is about to listen on, and return
+   * that port, or until it exits, and return its stderr.
+   */
+  const runCli = (
+    port: string,
+    cliArgs: string[] = [],
+    command = ["tsx", "src/fixtures/simple-stdio-server.ts"],
+  ) =>
+    new Promise<string>((resolve) => {
+      const proc = spawn(
+        "tsx",
+        [
+          "src/bin/mcp-proxy.ts",
+          "--host",
+          "127.0.0.1",
+          ...cliArgs,
+          "--",
+          ...command,
+        ],
+        { env: { ...process.env, MCP_PROXY_PORT: port }, stdio: "pipe" },
+      );
+
+      let stderr = "";
+      let stdout = "";
+
+      proc.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+
+      proc.stdout.on("data", (chunk) => {
+        stdout += chunk;
+
+        const match = /starting server on port (\d+)/.exec(stdout);
+
+        if (match) {
+          proc.kill();
+          resolve(match[1]);
+        }
+      });
+
+      proc.on("close", () => {
+        resolve(stderr);
+      });
+    });
+
+  it("listens on the default port when Kubernetes set MCP_PROXY_PORT for a Service", async () => {
+    expect(await runCli("tcp://10.0.0.11:9000")).toBe("8080");
+  }, 30000);
+
+  it("listens on --port when Kubernetes set MCP_PROXY_PORT for a Service", async () => {
+    expect(await runCli("tcp://10.0.0.11:9000", ["--port", "0"])).toBe("0");
+  }, 30000);
+
+  it("passes the MCP_PROXY_PORT that Kubernetes set on to the command", async () => {
+    const printPort = "console.error(`got ${process.env.MCP_PROXY_PORT}`)";
+
+    expect(
+      await runCli("tcp://10.0.0.11:9000", [], ["node", "-e", printPort]),
+    ).toContain("got tcp://10.0.0.11:9000");
+  }, 30000);
+
+  it("listens on the port in MCP_PROXY_PORT", async () => {
+    expect(await runCli("0")).toBe("0");
+  }, 30000);
+
+  it("refuses an MCP_PROXY_PORT that is not a number", async () => {
+    expect(await runCli("5m")).toContain(
+      "Error: --port must be a number >= 0 (got NaN).",
+    );
+  }, 30000);
+});
