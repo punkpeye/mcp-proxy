@@ -591,10 +591,12 @@ const sendScopeChallenge = ({
   res.end(response.body);
 };
 
-// Helper function to handle Response errors and send appropriate HTTP response
+// Helper function to handle Response errors and send appropriate HTTP response.
+// `challenge` is what a 401 without a `WWW-Authenticate` of its own is given.
 const handleResponseError = async (
   error: unknown,
   res: http.ServerResponse,
+  challenge?: string,
 ): Promise<boolean> => {
   // Check if it's a Response-like object (duck typing)
   // The instanceof check may fail due to different Response implementations across module boundaries
@@ -632,6 +634,14 @@ const handleResponseError = async (
       }
     });
 
+    if (
+      challenge &&
+      responseError.status === 401 &&
+      !responseError.headers.has("WWW-Authenticate")
+    ) {
+      fixedHeaders["WWW-Authenticate"] = challenge;
+    }
+
     // Read the body from the Response object
     const body = await responseError.text();
 
@@ -647,8 +657,8 @@ const handleResponseError = async (
 /**
  * Answers a `createServer` failure. A thrown `Response` is passed through
  * verbatim (the convention consumers use to reject a request with their own
- * status and headers); otherwise an auth-shaped message becomes a 401 and
- * anything else a 500.
+ * status and headers), plus the challenge if it is a 401 without one; otherwise
+ * an auth-shaped message becomes a 401 and anything else a 500.
  *
  * Shared by both eras so a consumer's rejection means the same thing on either
  * leg - on the 2026-07-28 leg this must run outside the SDK's request handler,
@@ -665,7 +675,7 @@ const handleCreateServerError = async ({
   oauth?: AuthConfig["oauth"];
   res: http.ServerResponse;
 }): Promise<void> => {
-  if (await handleResponseError(error, res)) {
+  if (await handleResponseError(error, res, getWWWAuthenticateHeader(oauth))) {
     return;
   }
 
@@ -709,7 +719,8 @@ type AuthenticationOutcome =
 
 /**
  * Runs the consumer's `authenticate` callback, when there is one, and answers a
- * rejection itself: a thrown `Response` verbatim, anything else as a 401.
+ * rejection itself: a thrown `Response` verbatim, plus the challenge if it is a
+ * 401 without one, and anything else as a 401.
  *
  * Both endpoints run this before they look a session up or create one. That
  * ordering is what lets a caller whose credentials pass but whose session is
@@ -780,7 +791,9 @@ const authenticateRequest = async ({
     return { authResult };
   } catch (error) {
     // Check if error is a Response object with headers already set
-    if (await handleResponseError(error, res)) {
+    if (
+      await handleResponseError(error, res, getWWWAuthenticateHeader(oauth))
+    ) {
       return { rejected: true };
     }
 
@@ -2247,7 +2260,9 @@ const handleSSERequest = async <T extends ServerLike>({
     try {
       server = await createServer(req);
     } catch (error) {
-      if (await handleResponseError(error, res)) {
+      if (
+        await handleResponseError(error, res, getWWWAuthenticateHeader(oauth))
+      ) {
         return true;
       }
 
