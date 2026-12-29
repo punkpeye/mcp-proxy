@@ -598,6 +598,7 @@ Options:
 - `url`: URL of the upstream MCP server
 - `transportOptions`: Options passed to the client transport (optional)
 - `upstreamProtocol`: Which protocol revision to speak upstream — `"legacy"` (default, the 2025 `initialize` handshake), `"auto"` (probe with `server/discover`, fall back to the handshake), or `"modern"` (require 2026-07-28). See [Protocol revisions](#protocol-revisions). Note that the stdio connection this serves is 2025-era regardless.
+- `requestTimeout`: Timeout in milliseconds applied to every forwarded request (optional, the SDK's default of 60 seconds applies when it is left out)
 - `initStdioServer` / `initStreamClient`: Bring your own `Server` / `Client` instance (optional)
 
 Closing the returned server also closes the upstream client created by
