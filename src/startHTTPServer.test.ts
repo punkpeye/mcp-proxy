@@ -1886,6 +1886,43 @@ it("includes Authorization in CORS allowed headers", async () => {
   await httpServer.close();
 });
 
+it("exposes the WWW-Authenticate challenge so a browser client can act on it", async () => {
+  const port = await getRandomPort();
+
+  const httpServer = await startHTTPServer({
+    authenticate: async () => undefined,
+    createServer: async () => {
+      const mcpServer = new Server(
+        { name: "test", version: "1.0.0" },
+        { capabilities: {} },
+      );
+      return mcpServer;
+    },
+    port,
+  });
+
+  const response = await fetch(`http://localhost:${port}/mcp`, {
+    body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "ping" }),
+    headers: {
+      Accept: "application/json, text/event-stream",
+      "Content-Type": "application/json",
+      Origin: "https://example.com",
+    },
+    method: "POST",
+  });
+
+  expect(response.status).toBe(401);
+  expect(response.headers.get("WWW-Authenticate")).toContain("Bearer");
+
+  // Without this, `response.headers.get("WWW-Authenticate")` is null in a page
+  // on another origin.
+  const exposedHeaders = response.headers.get("Access-Control-Expose-Headers");
+  expect(exposedHeaders).toContain("WWW-Authenticate");
+  expect(exposedHeaders).toContain("Mcp-Session-Id");
+
+  await httpServer.close();
+});
+
 it("allows DELETE in the default CORS methods so a browser can end its session", async () => {
   const port = await getRandomPort();
 

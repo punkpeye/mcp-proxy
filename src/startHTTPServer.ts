@@ -1030,7 +1030,10 @@ const applyCorsHeaders = (
   const defaultCorsOptions: CorsOptions = {
     allowedHeaders: DEFAULT_ALLOWED_HEADERS.join(", "),
     credentials: true,
-    exposedHeaders: ["Mcp-Session-Id"],
+    // A browser hides `WWW-Authenticate` from the client unless it is exposed,
+    // and the challenge is where a client finds the resource metadata and the
+    // scopes to re-authorize for.
+    exposedHeaders: ["Mcp-Session-Id", "WWW-Authenticate"],
     methods: ["GET", "POST", "DELETE", "OPTIONS"],
     origin: "*",
   };
