@@ -779,6 +779,18 @@ const authenticateRequest = async ({
 
     return { authResult };
   } catch (error) {
+    // RFC 7235: a 401 always carries a challenge, a thrown `Response` included.
+    // One that brings its own overrides this in `writeHead`.
+    if (
+      !res.headersSent &&
+      typeof error === "object" &&
+      error !== null &&
+      "status" in error &&
+      error.status === 401
+    ) {
+      res.setHeader("WWW-Authenticate", getWWWAuthenticateHeader(oauth));
+    }
+
     // Check if error is a Response object with headers already set
     if (await handleResponseError(error, res)) {
       return { rejected: true };

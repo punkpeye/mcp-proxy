@@ -13,7 +13,7 @@ import https from "https";
 import net from "net";
 import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { proxyServer } from "./proxyServer.js";
 import { getBody, startHTTPServer } from "./startHTTPServer.js";
@@ -4386,6 +4386,77 @@ it("pauses the request stream when a chunked body overflows the cap, instead of 
   await delay(30);
 
   expect(dataAfterResolve).toBe(0);
+});
+
+describe("when authenticate throws a 401 Response", () => {
+  const requestWith401 = async (
+    thrown: Response,
+    method: "DELETE" | "GET" | "POST" = "POST",
+  ) => {
+    const port = await getRandomPort();
+
+    const httpServer = await startHTTPServer({
+      authenticate: async () => {
+        throw thrown;
+      },
+      createServer: async () =>
+        new Server({ name: "test", version: "1.0.0" }, { capabilities: {} }),
+      oauth: { protectedResource: { resource: "https://example.com/mcp" } },
+      port,
+    });
+
+    try {
+      return await fetch(`http://localhost:${port}/mcp`, {
+        body:
+          method === "POST"
+            ? JSON.stringify({ id: 1, jsonrpc: "2.0", method: "ping" })
+            : undefined,
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "mcp-session-id": "some-session",
+        },
+        method,
+      });
+    } finally {
+      await httpServer.close();
+    }
+  };
+
+  it.each(["POST", "GET", "DELETE"] as const)(
+    "adds the challenge the Response is missing on %s",
+    async (method) => {
+      const response = await requestWith401(
+        new Response("no token", { status: 401 }),
+        method,
+      );
+
+      expect(response.status).toBe(401);
+      expect(await response.text()).toBe("no token");
+      expect(response.headers.get("WWW-Authenticate")).toBe(
+        'Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource/mcp"',
+      );
+    },
+  );
+
+  it("keeps the challenge the Response came with", async () => {
+    const response = await requestWith401(
+      new Response(null, {
+        headers: { "WWW-Authenticate": 'Basic realm="mine"' },
+        status: 401,
+      }),
+    );
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get("WWW-Authenticate")).toBe('Basic realm="mine"');
+  });
+
+  it("does not challenge on other statuses", async () => {
+    const response = await requestWith401(new Response(null, { status: 429 }));
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("WWW-Authenticate")).toBeNull();
+  });
 });
 
 it("sanitizes multi-line and backslash-ending auth errors in WWW-Authenticate instead of throwing ERR_INVALID_CHAR", async () => {
