@@ -245,26 +245,36 @@ export const proxyServer = async ({
     });
   }
 
+  // Every list below is forwarded with `client.request()`, one page at a time.
+  // `client.listPrompts()` and its siblings do more than that: called without a
+  // cursor, they fetch every page and answer with the whole list, or throw once
+  // there are more than 64. Which pages to fetch is up to the caller.
   if (serverCapabilities?.prompts) {
     server.setRequestHandler("prompts/get", async (request, ctx) =>
       client.getPrompt(request.params, forwardOptions(ctx)),
     );
 
     server.setRequestHandler("prompts/list", async (request, ctx) => {
-      return client.listPrompts(request.params, forwardOptions(ctx));
+      return client.request(
+        { method: "prompts/list", params: request.params },
+        forwardOptions(ctx),
+      );
     });
   }
 
   if (serverCapabilities?.resources) {
     server.setRequestHandler("resources/list", async (request, ctx) => {
-      return client.listResources(request.params, forwardOptions(ctx));
+      return client.request(
+        { method: "resources/list", params: request.params },
+        forwardOptions(ctx),
+      );
     });
 
     server.setRequestHandler(
       "resources/templates/list",
       async (request, ctx) => {
-        return client.listResourceTemplates(
-          request.params,
+        return client.request(
+          { method: "resources/templates/list", params: request.params },
           forwardOptions(ctx),
         );
       },
@@ -297,8 +307,14 @@ export const proxyServer = async ({
       client.callTool(request.params, forwardOptions(ctx)),
     );
 
+    // `client.listTools()` would also keep the output schemas, for `callTool()`
+    // to check every later result against. That check belongs to the caller: a
+    // result it fails is one the tool has already run for.
     server.setRequestHandler("tools/list", async (request, ctx) => {
-      return client.listTools(request.params, forwardOptions(ctx));
+      return client.request(
+        { method: "tools/list", params: request.params },
+        forwardOptions(ctx),
+      );
     });
   }
 
