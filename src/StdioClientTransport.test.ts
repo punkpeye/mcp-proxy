@@ -1,10 +1,14 @@
 import {
+  Client,
   JSONRPCMessage,
   STDIO_DEFAULT_MAX_BUFFER_SIZE,
 } from "@modelcontextprotocol/client";
 import { ChildProcess } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { StdioClientTransport } from "./StdioClientTransport.js";
 
@@ -344,4 +348,99 @@ it("closes the connection when the JSON filter exceeds its buffer cap", async ()
     await transport.close();
     await exited;
   }
+}, 15_000);
+
+describe("command launched through a script", () => {
+  // Regression test: on Windows npx, npm, tsx and the like are `.cmd` shims.
+  // Starting one by name failed with "spawn npx ENOENT", and by full path with
+  // "spawn EINVAL". Elsewhere the shim is a shell script, which always worked.
+  const isWindows = process.platform === "win32";
+  const shimName = isWindows ? "shim.cmd" : "shim";
+  const shimArgs = ["-y", "two words", "a&b", "%PATH%", 'say "hi"', ""];
+
+  /** Start the shim, and return the arguments its server answers with. */
+  const argsReceived = async (
+    getCommand: (directory: string) => string,
+  ): Promise<unknown> => {
+    const directory = await mkdtemp(join(tmpdir(), "mcp proxy "));
+
+    await writeFile(
+      join(directory, "server.cjs"),
+      `process.stdin.once("data", (data) => {
+        const { id } = JSON.parse(data);
+        const result = { args: process.argv.slice(2) };
+        console.log(JSON.stringify({ id, jsonrpc: "2.0", result }));
+      });`,
+    );
+    await writeFile(
+      join(directory, shimName),
+      isWindows
+        ? '@node "%~dp0server.cjs" %*\r\n'
+        : '#!/bin/sh\nexec node "$(dirname "$0")/server.cjs" "$@"\n',
+      { mode: 0o755 },
+    );
+
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !/^path$/i.test(key)),
+    ) as Record<string, string>;
+    const transport = new StdioClientTransport({
+      args: shimArgs,
+      command: getCommand(directory),
+      env: { ...env, PATH: `${directory}${delimiter}${process.env.PATH}` },
+      stderr: "ignore",
+    });
+
+    try {
+      const answer = new Promise<JSONRPCMessage>((resolve) => {
+        transport.onmessage = resolve;
+      });
+
+      await transport.start();
+
+      const exited = new Promise((resolve) => {
+        childOf(transport).once("close", resolve);
+      });
+
+      await transport.send({ id: 1, jsonrpc: "2.0", method: "args" });
+
+      const message = await answer;
+
+      await transport.close();
+      await exited;
+
+      return (message as { result?: { args: string[] } }).result?.args;
+    } finally {
+      await transport.close();
+      await rm(directory, { force: true, maxRetries: 5, recursive: true });
+    }
+  };
+
+  it("starts it by name through PATH", async () => {
+    await expect(argsReceived(() => "shim")).resolves.toEqual(shimArgs);
+  }, 15_000);
+
+  it("starts it by full path", async () => {
+    await expect(
+      argsReceived((directory) => join(directory, shimName)),
+    ).resolves.toEqual(shimArgs);
+  }, 15_000);
+});
+
+it("fails to connect when the command does not exist", async () => {
+  // Windows starts cmd.exe for a command it cannot find, so there start()
+  // resolves and the connection closes instead.
+  const transport = new StdioClientTransport({
+    command: "mcp-proxy-no-such-command",
+    env: process.env as Record<string, string>,
+    stderr: "ignore",
+  });
+  const errors: unknown[] = [];
+  const client = new Client({ name: "test", version: "1.0.0" });
+
+  client.onerror = (error) => errors.push(error);
+
+  await expect(client.connect(transport)).rejects.toThrow(
+    /ENOENT|Connection closed/,
+  );
+  expect(errors).toContainEqual(expect.objectContaining({ code: "ENOENT" }));
 }, 15_000);

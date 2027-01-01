@@ -8,6 +8,7 @@ import {
   serializeMessage,
   Transport,
 } from "@modelcontextprotocol/client";
+import crossSpawn from "cross-spawn";
 import { ChildProcess, IOType, spawn } from "node:child_process";
 import { PassThrough, Stream } from "node:stream";
 
@@ -189,8 +190,13 @@ export class StdioClientTransport implements Transport {
       );
     }
 
+    // On Windows, Node cannot start `.cmd` shims such as npx without a shell;
+    // cross-spawn can. With `shell: true` it adds nothing, and it would report
+    // any server that exits with code 1 as a missing command.
+    const spawnProcess = this._serverParams.shell ? spawn : crossSpawn;
+
     return new Promise((resolve, reject) => {
-      this._process = spawn(
+      this._process = spawnProcess(
         this._serverParams.command,
         this._serverParams.args ?? [],
         {
