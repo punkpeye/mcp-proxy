@@ -427,20 +427,17 @@ describe("command launched through a script", () => {
 });
 
 it("fails to connect when the command does not exist", async () => {
-  // Windows starts cmd.exe for a command it cannot find, so there start()
-  // resolves and the connection closes instead.
   const transport = new StdioClientTransport({
     command: "mcp-proxy-no-such-command",
     env: process.env as Record<string, string>,
     stderr: "ignore",
   });
-  const errors: unknown[] = [];
   const client = new Client({ name: "test", version: "1.0.0" });
 
-  client.onerror = (error) => errors.push(error);
-
+  // Windows starts cmd.exe for a command it cannot find, so there start()
+  // resolves. What fails then is the first write, if cmd.exe is already gone,
+  // or else the connection when it exits.
   await expect(client.connect(transport)).rejects.toThrow(
-    /ENOENT|Connection closed/,
+    process.platform === "win32" ? /EPIPE|Connection closed/ : /ENOENT/,
   );
-  expect(errors).toContainEqual(expect.objectContaining({ code: "ENOENT" }));
 }, 15_000);
