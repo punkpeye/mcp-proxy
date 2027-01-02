@@ -4,6 +4,7 @@ import type {
   ServerCapabilities,
   ServerContext,
   StandardSchemaV1,
+  Tool,
 } from "@modelcontextprotocol/server";
 
 import { Client } from "@modelcontextprotocol/client";
@@ -28,6 +29,12 @@ const EVENTS_METHODS = [
  * defines, until the SEP is accepted.
  */
 const UNSUPPORTED = -32026;
+
+/**
+ * The error a server refuses a call with, before running it, when an
+ * `Mcp-Param-*` header is missing or does not match the arguments.
+ */
+const HEADER_MISMATCH = -32020;
 
 /**
  * Accepts any JSON object and hands it back as it is.
@@ -77,6 +84,26 @@ const LOG_LEVEL_SEVERITY: Record<LoggingLevel, number> = {
   warning: 3,
 };
 
+/**
+ * The tools each upstream has listed through the proxy, by name.
+ *
+ * `client.callTool()` sends the arguments a tool marks with `x-mcp-header` as
+ * `Mcp-Param-*` headers too. It finds the marks in the list `client.listTools()`
+ * keeps, which the proxy does not call, so it is handed the definition instead.
+ *
+ * Kept per upstream client, because a stateless or 2026-07-28 downstream gets a
+ * `Server` of its own for every request.
+ */
+const listedTools = new WeakMap<Client, Map<string, Tool>>();
+
+const getListedTools = (client: Client): Map<string, Tool> => {
+  const tools = listedTools.get(client) ?? new Map<string, Tool>();
+
+  listedTools.set(client, tools);
+
+  return tools;
+};
+
 const isModernEraConnection = (server: Server): boolean => {
   const version = server.getNegotiatedProtocolVersion();
 
@@ -107,6 +134,7 @@ export const proxyServer = async ({
   serverCapabilities: ServerCapabilities;
 }): Promise<void> => {
   const bridge = getUpstreamBridge({ client, requestTimeout });
+  const tools = getListedTools(client);
 
   /**
    * Per-request options for a forwarded call.
@@ -216,6 +244,8 @@ export const proxyServer = async ({
       );
     },
     toolsListChanged: () => {
+      tools.clear();
+
       forward(() =>
         server.notification({ method: "notifications/tools/list_changed" }),
       );
@@ -303,18 +333,46 @@ export const proxyServer = async ({
   }
 
   if (serverCapabilities?.tools) {
-    server.setRequestHandler("tools/call", async (request, ctx) =>
-      client.callTool(request.params, forwardOptions(ctx)),
-    );
+    server.setRequestHandler("tools/call", async (request, ctx) => {
+      const options = forwardOptions(ctx);
+      const toolDefinition = tools.get(request.params.name);
 
-    // `client.listTools()` would also keep the output schemas, for `callTool()`
-    // to check every later result against. That check belongs to the caller: a
-    // result it fails is one the tool has already run for.
+      try {
+        return await client.callTool(request.params, {
+          ...options,
+          toolDefinition,
+        });
+      } catch (error) {
+        if (
+          toolDefinition === undefined ||
+          !(error instanceof ProtocolError) ||
+          error.code !== HEADER_MISMATCH
+        ) {
+          throw error;
+        }
+
+        // The definition is out of date. Without one, `callTool()` answers this
+        // error by listing the tools itself and sending the call again.
+        tools.delete(request.params.name);
+
+        return client.callTool(request.params, options);
+      }
+    });
+
     server.setRequestHandler("tools/list", async (request, ctx) => {
-      return client.request(
+      const result = await client.request(
         { method: "tools/list", params: request.params },
         forwardOptions(ctx),
       );
+
+      // Kept without `outputSchema`, which `callTool()` would check every result
+      // against. That check belongs to the caller: a result it fails is one the
+      // tool has already run for.
+      for (const { inputSchema, name } of result.tools) {
+        tools.set(name, { inputSchema, name });
+      }
+
+      return result;
     });
   }
 
